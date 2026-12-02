@@ -1,0 +1,101 @@
+# ============================================================
+# IBM Cloud Code Engine Deployment
+# ============================================================
+
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: airup-config
+data:
+  APP_ENV: "production"
+  LOG_LEVEL: "INFO"
+  DEBUG: "false"
+  USE_MOCK_DATA: "false"
+  MOCK_CITY: "Delhi"
+  ALLOWED_ORIGINS: "https://airup.yourdomain.com"
+  GRANITE_MODEL_ID: "ibm/granite-13b-instruct-v2"
+  CHROMADB_HOST: "localhost"
+  CHROMADB_PORT: "8001"
+  JWT_ALGORITHM: "HS256"
+  JWT_EXPIRE_MINUTES: "1440"
+  RATE_LIMIT_PER_MINUTE: "60"
+
+---
+# Secrets (reference IBM Cloud Secrets Manager in production)
+# Never store actual secrets in this file.
+# Use `ibmcloud ce secret create` to create secrets.
+
+apiVersion: v1
+kind: Secret
+metadata:
+  name: airup-secrets
+type: Opaque
+# In production, inject from IBM Cloud Secrets Manager:
+# ibmcloud ce secret create --name airup-secrets \
+#   --from-literal WATSONX_API_KEY=... \
+#   --from-literal JWT_SECRET=... \
+#   --from-literal DATABASE_URL=...
+
+---
+# Code Engine Job for database migrations
+apiVersion: batch.code-engine.cloud.ibm.com/v1beta1
+kind: Job
+metadata:
+  name: airup-db-migrate
+spec:
+  template:
+    containers:
+    - name: migrate
+      image: us.icr.io/YOUR_NAMESPACE/airup:latest
+      command: ["python", "-m", "alembic", "upgrade", "head"]
+      envFrom:
+        - configMapRef:
+            name: airup-config
+        - secretRef:
+            name: airup-secrets
+
+---
+# Code Engine Application
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: airup-backend
+  annotations:
+    serving.knative.dev/creator: ibmcloud
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "1"
+        autoscaling.knative.dev/maxScale: "10"
+        autoscaling.knative.dev/targetUtilizationPercentage: "70"
+    spec:
+      containers:
+      - name: airup-backend
+        image: us.icr.io/YOUR_NAMESPACE/airup:latest
+        ports:
+        - containerPort: 8000
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "2"
+        livenessProbe:
+          httpGet:
+            path: /api/health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 30
+        readinessProbe:
+          httpGet:
+            path: /api/health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+        envFrom:
+          - configMapRef:
+              name: airup-config
+          - secretRef:
+              name: airup-secrets

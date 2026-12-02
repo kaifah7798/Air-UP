@@ -1,0 +1,11 @@
+# Rename this file to .gitignore
+.env
+.env.local
+__pycache__/
+*.pyc
+*.db
+node_modules/
+frontend/dist/
+*.log
+.vscode/
+.idea/
